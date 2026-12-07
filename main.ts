@@ -1,4 +1,4 @@
-// Sol v5: 226M base, optional 24M singleton reserve, three premove families.
+// Sol rank1 experiment: unchanged v5 incumbent schedule plus 210000000 rootarenafastprefix nodes.
 // Sol: deterministic symmetry-coordinate two-phase search with left premoves.
 // Runtime data comes only from cube.txt; every table is generated from BASIC.
 // The MIT cubie model and its attribution are in cube.mjs.
@@ -287,7 +287,7 @@ function normalize(moves) {
   return out;
 }
 function originalMoves(moves, view) {
-  let out = moves.concat(view.pre).map((m) => view.mapBack[FACE[m]] * 3 + m % 3);
+  let out = (view.prefix??[]).concat(moves,view.pre).map((m) => view.mapBack[FACE[m]] * 3 + m % 3);
   if (view.reversed) out = out.reverse().map((m) => FACE[m] * 3 + 2 - m % 3);
   return normalize(out);
 }
@@ -343,9 +343,19 @@ function makeKernel(memory, tables, options = {}) {
   const finish = [store(field(392), get(5)), store(field(396), get(6)), get(4), 0x0f];
   const axes = [
     set(13, call(0, load(stack(104, get(5))), byte(at('axis1', get(8))))),
-    iff(gt(pruning(get(13)), get(12)), branch(options.lazyAxes ? 2 : 1)),
+    set(24,pruning(get(13))),
+    iff(gt(get(24),get(12)),[iff(gt(get(24),add(get(12),k(1))),[
+        set(11,sub(k(2),op(0x70,get(7),k(3)))),
+        iff(gt(get(11),sub(get(1),get(4))),set(11,sub(get(1),get(4)))),set(4,add(get(4),get(11))),
+        storeByte(add(field(312),get(5)),add(add(get(7),k(1)),get(11))),
+      ]),branch(options.lazyAxes ? 2 : 1)]),
     set(14, call(0, load(stack(208, get(5))), byte(at('axis2', get(8))))),
-    iff(gt(pruning(get(14)), get(12)), branch(options.lazyAxes ? 2 : 1)),
+    set(24,pruning(get(14))),
+    iff(gt(get(24),get(12)),[iff(gt(get(24),add(get(12),k(1))),[
+        set(11,sub(k(2),op(0x70,get(7),k(3)))),
+        iff(gt(get(11),sub(get(1),get(4))),set(11,sub(get(1),get(4)))),set(4,add(get(4),get(11))),
+        storeByte(add(field(312),get(5)),add(add(get(7),k(1)),get(11))),
+      ]),branch(options.lazyAxes ? 2 : 1)]),
     store(stack(104, add(get(5), k(1))), get(13)), store(stack(208, add(get(5), k(1))), get(14)),
   ];
   const axesLogic = options.lazyAxes ? [
@@ -389,8 +399,18 @@ function makeKernel(memory, tables, options = {}) {
     set(8, byte(at(options.guide ? 'headNext' : 'nextMoves', add(mul(options.guide ? add(mul(get(5),k(7)),get(16)) : get(16), k(18)), get(7))))),
     storeByte(add(field(312), get(5)), add(get(7), k(1))), set(4, add(get(4), k(1))),
     set(9, sub(sub(get(6), get(5)), k(1))),
+    // A phase-one endpoint reached by a phase-two move is never emitted.
+    // Reject it before fetching the large primary coordinate table.
+    options.fullHead ? [] : iff(and(eq(get(9),k(0)),byte(at('inP2',get(8)))),branch(1)),
     primary, set(11, pruning(get(10))),
-    iff(gt(get(11), get(9)), branch(1)),
+    iff(gt(get(11), get(9)), [
+      iff(gt(get(11),add(get(9),k(1))),[
+        set(11,sub(k(2),op(0x70,get(7),k(3)))),
+        iff(gt(get(11),sub(get(1),get(4))),set(11,sub(get(1),get(4)))),
+        set(4,add(get(4),get(11))),
+        storeByte(add(field(312),get(5)),add(add(get(7),k(1)),get(11))),
+      ]),branch(1),
+    ]),
     deferSym ? set(10,or(get(10),byte(at('sm',add(shl(and(get(24),k(15)),4),get(22)))))) : [],
     set(12, sub(sub(get(3), get(5)), k(1))),
     axesLogic,
@@ -543,7 +563,7 @@ let p1Nodes = 0, p2Nodes = 0;
 function work(record, job, allowance, cap, first = false) {
   let used = 0;
   while (used < allowance && remaining > 0) {
-    const maximum = (record.moves ? record.moves.length - 1 : 27) - job.view.pre.length;
+    const maximum = (record.moves ? record.moves.length - 1 : 27) - job.view.pre.length - (job.view.prefix?.length??0);
     if (maximum < 0) break;
     const batch = job.frontier.collect(Math.min(10000, allowance - used, remaining), Math.min(cap, maximum), maximum);
     used += batch.spent; remaining -= batch.spent; p1Nodes += batch.spent;
@@ -647,7 +667,7 @@ function additionalJobs(record) {
 }
 const polishTargets=order().filter(r=>r.moves.length>16),polishQuota=Math.floor(remaining/Math.max(1,polishTargets.length));
 for(const record of polishTargets) {
-  const jobs=additionalJobs(record);let used=0;
+  const jobs=additionalJobs(record);record.polishJobs=jobs;let used=0;
   for(let round=0;round<1000 && used<polishQuota && record.moves.length>16 && remaining>0;round++) {
     const previous=remaining;
     for(const job of jobs) {
@@ -847,7 +867,7 @@ for(const [budget,secondary] of [[16000000,false],[12000000,true]]) {
   remaining=budget;
   const targets=order().filter(r=>r.moves.length>16),quota=Math.floor(remaining/Math.max(1,targets.length));
   for(const record of targets) {
-    const jobs=cornerPremoveJobs(record,secondary);let used=0;
+    const jobs=cornerPremoveJobs(record,secondary);(record.cornerJobs??=[]).push(...jobs);let used=0;
     for(let round=0;round<1000 && used<quota && record.moves.length>16 && remaining>0;round++) {
       const previous=remaining;
       for(const job of jobs) {
@@ -884,6 +904,239 @@ for(const record of focusTargets) {
   }
   console.error('FOCUS',record.id,record.moves.length,used);
 }
+
+// Packing leaves the upper half of the builder's allocation unused. These
+// stacks are created only after every frozen-stage table has been built.
+let partitionArena=(SYM.table.byteOffset+SYM.table.byteLength+7)&~7;
+const partitionArenaEnd=SYM.table.byteOffset+SYM.moves.length/18*2187;
+function partitionStorage() {
+  if(partitionArena+408>partitionArenaEnd)return alloc(Uint8Array,408);
+  const storage=new Uint8Array(memory.buffer,partitionArena,408);partitionArena+=408;
+  return storage.fill(0);
+}
+
+
+const partitionWords=new Int32Array(memory.buffer),partitionBytes=new Uint8Array(memory.buffer);
+const partitionPrototype=Object.create(Frontier.prototype);
+Object.defineProperties(partitionPrototype,{
+  initial:{get(){
+    let state=this.baseState,next=identity();
+    for(const m of this.prefix){multiply(state,TURNS[m],next);state=next;next=identity();}
+    return state;
+  }},
+  target:{get(){return partitionWords[(this.ptr+396)>>>2];},set(n){partitionWords[(this.ptr+396)>>>2]=n;}},
+  depth:{get(){return partitionWords[(this.ptr+392)>>>2];}}
+});
+partitionPrototype.collect=function(limit,cap,maximum){
+  let spent=0;const endpoints=[];
+  if(this.rootPending && limit>0){
+    this.rootPending=false;this.target=1;spent++;
+    const cp=rank(this.initial.cp),ep=rank(this.initial.ep,8),sp=slicePerm(this.initial);
+    const lower=Math.max(CS[cp*24+sp],ES[ep*24+sp]);
+    if(lower<=maximum)endpoints.push({cp,ep,sp,lower,path:[]});
+  }
+  while(spent<limit && this.target<=cap && endpoints.length<64){
+    spent+=(this.nativeKernel??kernel).scan(this.ptr,limit-spent,cap,maximum);
+    const length=partitionWords[(this.ptr+400)>>>2];
+    if(length<0)break;
+    endpointStates[0]=this.initial;
+    const path=this.ptr+364;
+    for(let i=0;i<length;i++)multiply(endpointStates[i],TURNS[partitionBytes[path+i]],endpointStates[i+1]);
+    const state=endpointStates[length],cp=rank(state.cp),sp=slicePerm(state);
+    if(length+CS[cp*24+sp]>maximum)continue;
+    const ep=rank(state.ep,8),lower=Math.max(CS[cp*24+sp],ES[ep*24+sp]);
+    if(length+lower<=maximum)endpoints.push({cp,ep,sp,lower,path:Array.from(partitionBytes.subarray(path,path+length))});
+  }
+  return {endpoints,spent};
+};
+function partitionFrontier(old,prefix,codes,last){
+  const frontier=Object.create(partitionPrototype),storage=partitionStorage();frontier.ptr=storage.byteOffset;
+  for(let axis=0;axis<3;axis++)partitionWords[(frontier.ptr+axis*104)>>>2]=codes[axis];
+  partitionBytes[frontier.ptr+338]=last;
+  frontier.target=phaseBound(codes[0]);frontier.rootPending=frontier.target===0;
+  frontier.baseState=old.view.state;frontier.prefix=prefix;
+  return frontier;
+}
+function partitionRoots(old) {
+  return Array.from({length:3},(_,axis)=>new Uint32Array(memory.buffer,old.frontier.ptr+axis*104,26)[0]);
+}
+
+remaining=48000000;
+for(const r of records)if(r.moves.length>16) {
+  const jobs=[];
+  for(const old of r.jobs.concat(r.polishJobs??[],r.cornerJobs??[])) {
+    const roots=partitionRoots(old);
+    for(const m of [9,10,11]) {
+      const prefix=[m],codes=roots.map((code,axis)=>advance(code,AXIS_MOVE[axis][m]));
+      const view={...old.view,prefix},frontier=partitionFrontier(old,prefix,codes,6),lower=phaseBound(codes[0]);
+      jobs.push({view,frontier,lower});
+    }
+  }
+  jobs.sort((a,b)=>a.lower+a.view.pre.length-b.lower-b.view.pre.length || a.view.pre.length-b.view.pre.length);
+  r.rootJobs=jobs;r.rootCursor=0;r.rootUsed=0;
+}
+for(let round=0;round<1000 && remaining>0;round++) {
+  const previous=remaining;
+  const targets=records.filter(r=>r.moves.length>16).sort((a,b)=>b.moves.length-a.moves.length || a.rootUsed-b.rootUsed || (a.id<b.id?-1:1));
+  for(const r of targets) {
+    const initial=remaining,quota=Math.min(24000000,remaining),jobs=r.rootJobs;let visited=0;
+    while(remaining>0 && initial-remaining<quota && r.moves.length>16 && visited<jobs.length) {
+      const job=jobs[r.rootCursor++%jobs.length],before=r.moves.length;visited++;
+      work(r,job,Math.min(r.rootCursor<=jobs.length?5000:50000,remaining,quota-(initial-remaining)),16);
+      if(r.moves.length<before)console.error('ROOT-RAW-HIT',r.id,before,r.moves.length,p1Nodes+p2Nodes,'pre',job.view.pre,'prefix',job.view.prefix);
+    }
+    r.rootUsed+=initial-remaining;
+    console.error('ROOT-RAW-ROUND',round,r.id,r.moves.length,initial-remaining,remaining);
+    if(remaining<=0)break;
+  }
+  if(previous===remaining)break;
+}
+
+
+// The D-prefix pass is complete; these stacks will never be resumed.
+for(const r of records)r.rootJobs=null;
+partitionArena=(SYM.table.byteOffset+SYM.table.byteLength+7)&~7;
+remaining=210000000;
+for(const r of records)if(r.moves.length>16) {
+  const jobs=[];
+  for(const old of r.jobs.filter(j=>j.view.pre.length<=1)) {
+    const roots=partitionRoots(old);
+    const path=[],levels=[roots];
+    function visit(depth,last) {
+      if(depth===2) {
+        const prefix=path.slice(),codes=levels[depth],lower=phaseBound(codes[0]);
+        const view={...old.view,prefix},frontier=partitionFrontier(old,prefix,codes,last);
+        jobs.push({view,frontier,lower});return;
+      }
+      for(const m of depth===0?ALL:NEXT[last]) {
+        path[depth]=m;levels[depth+1]=levels[depth].map((code,axis)=>advance(code,AXIS_MOVE[axis][m]));visit(depth+1,FACE[m]);
+      }
+    }
+    visit(0,6);
+  }
+  jobs.sort((a,b)=>a.lower+a.view.pre.length-b.lower-b.view.pre.length || a.view.pre.length-b.view.pre.length);
+  r.partitionJobs=jobs;r.partitionCursor=0;r.partitionUsed=0;
+}
+for(let round=0;round<1000 && remaining>0;round++) {
+  const previous=remaining;
+  const targets=records.filter(r=>r.moves.length>16).sort((a,b)=>b.moves.length-a.moves.length || a.partitionUsed-b.partitionUsed || (a.id<b.id?-1:1));
+  for(const r of targets) {
+    const initial=remaining,quota=Math.min(8000000,remaining),jobs=r.partitionJobs;let visited=0;
+    while(remaining>0 && initial-remaining<quota && r.moves.length>16 && visited<jobs.length) {
+      const job=jobs[r.partitionCursor++%jobs.length],before=r.moves.length;visited++;
+      work(r,job,Math.min(r.partitionCursor<=jobs.length?5000:50000,remaining,quota-(initial-remaining)),16);
+      if(r.moves.length<before)console.error('PARTITION-HIT',r.id,before,r.moves.length,p1Nodes+p2Nodes,'pre',job.view.pre,'prefix',job.view.prefix);
+    }
+    r.partitionUsed+=initial-remaining;
+    console.error('PARTITION-ROUND',round,r.id,r.moves.length,initial-remaining,remaining);
+    if(remaining<=0)break;
+  }
+  if(previous===remaining)break;
+}
+
+
+NEXT[6]=ALL.slice();kernelTables.nextLen[6]=18;kernelTables.nextMoves.set(ALL,6*18);
+
+function leftProductMaps(state){
+  const tmap=new Uint16Array(2187),fmap=new Uint16Array(2048),smap=new Uint16Array(495),p=identity();
+  for(let t=0;t<2187;t++){
+    setTwist(t,p);let out=0;
+    for(let i=0;i<7;i++)out=out*3+(p.co[state.cp[i]]+state.co[i])%3;
+    tmap[t]=out;
+  }
+  for(let f=0;f<2048;f++){
+    setFlip(f,p);let out=0;
+    for(let i=0;i<11;i++)out=(out<<1)|(p.eo[state.ep[i]]^state.eo[i]);
+    fmap[f]=out;
+  }
+  for(let s=0;s<495;s++){
+    let mask=0;
+    for(let i=0;i<12;i++)mask|=((MASKS[s]>>>state.ep[i])&1)<<i;
+    smap[s]=MASK_RANK[mask];
+  }
+  return {t:tmap,f:fmap,s:smap};
+}
+function leftProductBound(maps,t,f,s){
+  const e=SYM.index[maps.f[f]*495+maps.s[s]];
+  const at=(e>>>4)*2187+SYM.st[maps.t[t]*16+(e&15)];
+  return (SYM.table[at>>>1]>>>((at&1)*4))&15;
+}
+const COORDINATE_PREMOVES=new Map();
+function coordinatePremoves(count){
+  if(COORDINATE_PREMOVES.has(count))return COORDINATE_PREMOVES.get(count);
+  function tally(depth,last){
+    if(depth===count)return 1;
+    let n=0;
+    for(const m of NEXT[last])if(depth||!IN_P2[m])n+=tally(depth+1,FACE[m]);
+    return n;
+  }
+  const size=tally(0,6),t=new Uint16Array(size),f=new Uint16Array(size),s=new Uint16Array(size),path=new Uint32Array(size);
+  let at=0;
+  function visit(depth,last,tw,fl,sl,word){
+    if(depth===count){t[at]=tw;f[at]=fl;s[at]=sl;path[at++]=word;return;}
+    for(const m of NEXT[last]){
+      if(depth===0&&IN_P2[m])continue;
+      visit(depth+1,FACE[m],TWIST[tw*18+m],FLIP[fl*18+m],SLICE[sl*18+m],word|(m<<(depth*5)));
+    }
+  }
+  visit(0,6,0,0,SLICE_GOAL,0);
+  if(at!==size)throw new Error('coordinate premove count');
+  const out={t,f,s,path,count,size};COORDINATE_PREMOVES.set(count,out);return out;
+}
+function coordinateShortlist(view,count,take){
+  const pool=coordinatePremoves(count),maps=leftProductMaps(view.state),bins=Array.from({length:10},()=>[]);
+  let cutoff=9,kept=0;
+  for(let i=0;i<pool.size;i++){
+    const lower=leftProductBound(maps,pool.t[i],pool.f[i],pool.s[i]);
+    if(lower>cutoff||bins[lower].length>=take)continue;
+    bins[lower].push(i);
+    if(++kept>=take){
+      let total=0;
+      for(let d=0;d<=cutoff;d++){total+=bins[d].length;if(total>=take){cutoff=d;break;}}
+    }
+  }
+  const candidates=[];
+  for(let lower=0;lower<10&&candidates.length<take;lower++)for(const index of bins[lower]){
+    if(candidates.length===take)break;
+    const word=pool.path[index],pre=Array.from({length:count},(_,d)=>(word>>>(d*5))&31);
+    candidates.push({pre,lower,index});
+  }
+  return candidates;
+}
+
+function fiveJobs(record){
+  const jobs=[];
+  for(const view of record.views){
+    const candidates=coordinateShortlist(view,5,192);
+    for(const candidate of candidates){
+      let p=identity(),next=identity();for(const m of candidate.pre){multiply(p,TURNS[m],next);[p,next]=[next,p];}
+      const state=identity();multiply(p,view.state,state);const v={...view,state,pre:candidate.pre};
+      jobs.push({view:v,frontier:new Frontier(state),lower:candidate.lower});
+    }
+    console.error('FIVE-SHORTLIST',record.id,view.reversed,view.mapBack,coordinatePremoves(5).size,candidates.length,candidates[0]?.lower,candidates.at(-1)?.lower);
+  }
+  jobs.sort((a,b)=>a.lower-b.lower);return jobs;
+}
+
+remaining=24000000;
+for(const r of records){r.fiveUsed=0;r.fiveCursor=0;}
+for(let round=0;round<1000&&remaining>0;round++){
+  const previous=remaining;
+  const targets=records.filter(r=>r.moves.length>16).sort((a,b)=>b.moves.length-a.moves.length||a.fiveUsed-b.fiveUsed||(a.id<b.id?-1:1));
+  for(const r of targets){
+    if(!r.fiveJobs)r.fiveJobs=fiveJobs(r);
+    const initial=remaining,quota=Math.min(8000000,remaining),jobs=r.fiveJobs;let visited=0;
+    while(remaining>0&&initial-remaining<quota&&r.moves.length>16&&visited<jobs.length){
+      const job=jobs[r.fiveCursor++%jobs.length],before=r.moves.length;visited++;
+      work(r,job,Math.min(r.fiveCursor<=jobs.length?5000:50000,remaining,quota-(initial-remaining)),16);
+      if(r.moves.length<before)console.error('FIVE-HIT',r.id,before,r.moves.length,p1Nodes+p2Nodes,job.view.pre);
+    }
+    r.fiveUsed+=initial-remaining;console.error('FIVE-ROUND',round,r.id,r.moves.length,initial-remaining,remaining);
+    if(remaining<=0)break;
+  }
+  if(previous===remaining)break;
+}
+
 for (const r of records) {
   if (!new Cube(r.state).apply(r.moves).isSolved()) throw new Error('solution replay failed ' + r.id);
   mkdirSync(join(OUTPUT, r.id), { recursive: true });
